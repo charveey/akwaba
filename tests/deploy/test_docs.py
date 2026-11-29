@@ -130,3 +130,15 @@ def test_slug_matches_github_for_french_titles():
     assert slug("Déployer une nouvelle version") == "déployer-une-nouvelle-version"
     assert slug("Mise en place (une fois)") == "mise-en-place-une-fois"
     assert slug("`deploy.sh` refuse : variante Debian") == "deploysh-refuse--variante-debian"
+
+
+def test_agent_module_commands_run_from_install_dir():
+    """`python3 -m akwaba_agent` ne trouve le paquet que depuis /opt/akwaba-agent (WorkingDirectory du service)."""
+    unit = (ROOT / "deploy/agent/akwaba-agent.service").read_text(encoding="utf-8")
+    assert "WorkingDirectory=/opt/akwaba-agent" in unit
+    bad = []
+    for md in FILES:
+        for line in md.read_text(encoding="utf-8").splitlines():
+            if "-m akwaba_agent" in line and "cd /opt/akwaba-agent" not in line:
+                bad.append(f"{rel(md)} : {line.strip()}")
+    assert not bad, bad
