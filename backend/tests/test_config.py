@@ -29,9 +29,24 @@ def test_enforce_mode_is_rejected():
         make(revocation_mode="enforce")
 
 
-def test_enforcer_enabled_is_rejected():
-    with pytest.raises(ValidationError):
-        make(enforcer_enabled=True)
+def test_enforcer_enabled_is_the_v2_master_switch():
+    """V2b : ENFORCER_ENABLED=true est accepté (interrupteur général) ; la révocation reste dry_run seulement."""
+    s = make(enforcer_enabled=True)
+    assert s.enforcer_enabled is True and s.revocation_mode == "dry_run"
+    assert make().enforcer_enabled is False                           # éteint par défaut
+
+
+@pytest.mark.parametrize("value,ok", [(5, True), (1, True), (100, True), (0, False), (101, False)])
+def test_blocklist_cap_bounds(value, ok):
+    if ok:
+        assert make(blocklist_max_new=value).blocklist_max_new == value
+    else:
+        with pytest.raises(ValidationError):
+            make(blocklist_max_new=value)
+
+
+def test_blocklist_cap_defaults_to_five():
+    assert make().blocklist_max_new == 5
 
 
 def test_short_secret_key_is_rejected():

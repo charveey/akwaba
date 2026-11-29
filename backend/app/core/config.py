@@ -30,9 +30,14 @@ class Settings(BaseSettings):
     tailscale_api_key: str = ""
     tailscale_tailnet: str = ""
 
-    # V1 : observation uniquement. Aucune autre valeur n'est acceptée.
+    # Révocation des partages Tailscale : jamais automatique (dry_run seulement, aucune autre valeur).
     revocation_mode: Literal["dry_run"] = "dry_run"
+    # V2 : interrupteur général du blocage sur les Exit Nodes. Un noeud ne bloque réellement que si
+    # ENFORCER_ENABLED=true ET son blocking_mode vaut 'enforce' (commande blocking-mode, jamais l'interface).
     enforcer_enabled: bool = False
+    # Plafond de nouveaux blocages ajoutés d'un coup à la liste d'un noeud en mode enforce ; au-delà, les ajouts
+    # sont retenus jusqu'à libération par un administrateur (commande blocklist release).
+    blocklist_max_new: int = Field(default=5, ge=1, le=100)
 
     unknown_user_grace_period_hours: int = Field(default=24, ge=1, le=720)
     default_grace_period_days: int = Field(default=3, ge=0, le=30)
@@ -92,12 +97,6 @@ class Settings(BaseSettings):
             )
         return v
 
-    @field_validator("enforcer_enabled")
-    @classmethod
-    def _forbid_enforcer(cls, v: bool) -> bool:
-        if v:
-            raise ValueError("ENFORCER_ENABLED=true est interdit en V1 (dry-run uniquement)")
-        return v
 
     @field_validator("agent_allowed_ips")
     @classmethod

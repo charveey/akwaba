@@ -24,9 +24,13 @@ def details(response: Response, db: Session = Depends(get_db)) -> dict[str, Any]
     settings = get_settings()
     db_ok = False
     server_version_num: int | None = None
+    nodes: list[dict[str, str]] = []
     try:
         server_version_num = int(db.execute(text("SHOW server_version_num")).scalar_one())
         db_ok = True
+        for name, mode in db.execute(text("SELECT name, blocking_mode FROM exit_nodes ORDER BY name")).all():
+            effective = "enforce" if settings.enforcer_enabled and mode == "enforce" else "simulate"
+            nodes.append({"name": name, "blocking_mode": mode, "effective_mode": effective})
     except Exception:
         logger.exception("health: échec de la vérification de la base")
 
@@ -41,4 +45,5 @@ def details(response: Response, db: Session = Depends(get_db)) -> dict[str, Any]
             "revocation_mode": settings.revocation_mode,
             "enforcer_enabled": settings.enforcer_enabled,
         },
+        "exit_nodes": nodes,
     }

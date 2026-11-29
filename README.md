@@ -6,15 +6,17 @@ Application SaaS interne pour :
 - **observer** l'utilisation d'un Exit Node Tailscale ;
 - **identifier** les identités clientes et préparer une future logique de quarantaine.
 
-> ## ⚠️ Principe fondateur de la V1
-> **AKWABA V1 observe et décide, mais ne bloque rien.**
-> Aucune action réseau n'est exécutée en V1 : pas de nftables, pas de commande de
-> blocage, pas de suspension Tailscale. Le système calcule uniquement des décisions
-> `WOULD_BLOCK` / `WOULD_UNBLOCK` (mode **dry-run**).
+> ## ⚠️ Principe de blocage
+> **AKWABA observe et décide ; il ne bloque que sur un Exit Node explicitement passé en `enforce`.**
+> Par défaut (et pour tout noeud en `simulate`), rien n'est bloqué : le système calcule des décisions
+> `WOULD_BLOCK` / `WOULD_UNBLOCK` et l'agent journalise ce qu'il bloquerait. Le blocage réel (V2) exige
+> **deux clés** : `ENFORCER_ENABLED=true` dans `.env` **et** le noeud en `enforce` (ligne de commande, jamais
+> l'interface). Seuls les membres dont l'abonnement est expiré sont bloqués, uniquement sur ce noeud ;
+> les partages Tailscale ne sont jamais révoqués automatiquement. Voir [sécurité](docs/securite.md#blocage-v2).
 
 ```env
-REVOCATION_MODE=dry_run
-ENFORCER_ENABLED=false
+REVOCATION_MODE=dry_run     # toujours : jamais de révocation automatique des partages
+ENFORCER_ENABLED=false      # interrupteur général du blocage (V2)
 ```
 
 ## Accès

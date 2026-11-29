@@ -43,10 +43,11 @@ BASE = {"database_url": "postgresql+psycopg://u:p@db:5432/x", "secret_key": "s" 
         "field_encryption_key": "A" * 43 + "=", "allowed_origins": "https://a.ts.net:8443"}
 
 
-def test_only_dry_run_is_accepted():
+def test_only_dry_run_revocation_is_accepted():
+    """La révocation des partages Tailscale reste dry_run. ENFORCER_ENABLED (V2) n'autorise aucune action réseau
+    dans le backend : il ne sert qu'à servir des listes en mode enforce ; le scan statique ci-dessus le garantit."""
     s = Settings(**BASE)
     assert (s.revocation_mode, s.enforcer_enabled) == ("dry_run", False)
     with pytest.raises(ValueError):
         Settings(**BASE, revocation_mode="enforce")
-    with pytest.raises(ValueError):
-        Settings(**BASE, enforcer_enabled=True)
+    assert Settings(**BASE, enforcer_enabled=True).revocation_mode == "dry_run"

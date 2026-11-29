@@ -68,11 +68,14 @@ class ReconcilerLoop:
 
 
 def build_reconciler(settings) -> Optional[ReconcilerLoop]:
-    """None si l'interrupteur est éteint. Refuse de s'allumer hors du mode dry-run."""
+    """None si l'interrupteur est éteint. Refuse de s'allumer si la révocation des partages n'est pas dry_run.
+
+    ENFORCER_ENABLED (V2) n'est pas un obstacle : la réconciliation n'agit jamais sur le réseau, elle écrit des
+    décisions ; le blocage réel est fait par l'agent de chaque noeud en mode enforce (liste de blocage)."""
     if not settings.reconciler_enabled:
         return None
-    if settings.revocation_mode != "dry_run" or settings.enforcer_enabled:
-        raise RuntimeError("la réconciliation exige REVOCATION_MODE=dry_run et ENFORCER_ENABLED=false")
+    if settings.revocation_mode != "dry_run":
+        raise RuntimeError("la réconciliation exige REVOCATION_MODE=dry_run")
     return ReconcilerLoop(
         run=lambda: svc.run_job(get_sessionmaker(), SystemClock(), apply=True),
         interval=settings.reconciler_interval_seconds,

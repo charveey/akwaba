@@ -44,6 +44,29 @@
   (`TRUSTED_PROXY_IPS=10.250.11.10`). uvicorn tourne avec `--no-proxy-headers` (issue #8, corrigée) :
   `X-Forwarded-For` ne réécrit jamais l'adresse, même depuis le loopback.
 
+## Blocage (V2)
+
+- **Deux clés** : un Exit Node ne bloque réellement que si `ENFORCER_ENABLED=true` (`.env`, interrupteur
+  général) **et** son `blocking_mode` vaut `enforce`. Le mode ne se change qu'en ligne de commande
+  (`blocking-mode`, saisie de `ACTIVER`, audité) ; aucun bouton de l'interface. Tous les noeuds existants
+  sont en `simulate` après la migration 0012.
+- **Le backend n'agit jamais sur le réseau** (contrôle statique `test_no_network_actions.py`) : il sert à
+  l'agent la liste des logins à bloquer (`POST /api/agent/blocklist`, même HMAC et même liste d'IP que les
+  autres routes de l'agent ; la réponse n'est pas signée, elle transite par le tailnet chiffré).
+- **Qui** : un login n'est dans la liste d'un noeud que s'il y a été vu, a un dossier de quarantaine bloquant,
+  une dernière décision `WOULD_BLOCK`, **et** si, au moment de la requête, son membre a un abonnement expiré.
+  Les identités inconnues ne sont jamais bloquées (V2) ; les identités protégées non plus. Un paiement retire
+  le login dès la requête suivante de l'agent (≤ 1 min), sans attendre le réconciliateur.
+- **Plafond** : en `enforce`, plus de `BLOCKLIST_MAX_NEW` (5) nouveaux blocages d'un coup ⇒ les ajouts sont
+  retenus (les retraits passent) jusqu'à `blocklist release` ; `verify-all.sh` échoue tant que c'est le cas.
+  La bascule vers `enforce` repart d'une liste vide : le plafond s'y applique aussi.
+- **Traçabilité** : chaque liste servie, retenue ou libérée est conservée dans `blocklist_versions`
+  (append-only) ; ce que l'agent dit avoir appliqué, et ses erreurs (catégories seulement), sont audités.
+  `enforcement_decisions` reste le journal des décisions, toujours `dry_run`.
+- **Coupure d'urgence** : `blocking-mode --node … --mode simulate` (sans confirmation, même interrupteur
+  éteint) ou `ENFORCER_ENABLED=false` puis redémarrage du backend : l'agent vide sa table de blocage à sa
+  requête suivante.
+
 ## Conteneurs et secrets
 
 - Nginx et backend sans privilège : utilisateur non-root, `cap_drop: ALL`, `no-new-privileges`, racine en
@@ -53,7 +76,7 @@
 - Sauvegardes chiffrées avec `age` pour une clé **publique** : la clé privée n'est jamais sur le serveur ni
   sur l'Exit Node. Copie hors serveur en **écriture seule** (`rrsync -wo`).
 - Tailscale REST : lecture seule (`/users`, `/devices`), droits minimaux.
-- Aucun bouton de l'interface ne permet de passer en `enforce`.
+- Aucun bouton de l'interface ne permet de passer en `enforce` (voir [Blocage](#blocage-v2)).
 
 ## Limitations connues
 

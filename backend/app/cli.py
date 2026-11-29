@@ -7,6 +7,9 @@
     python -m app.cli protect-identity --login x@y.z [--reason "..."]
     python -m app.cli show-identities
     python -m app.cli reconcile [--plan]
+    python -m app.cli blocking-mode --node tail0 --mode simulate|enforce [--confirmation ACTIVER]
+    python -m app.cli blocklist show --node tail0
+    python -m app.cli blocklist release --node tail0 [--confirmation LIBERER]
 """
 import argparse
 import getpass
@@ -168,6 +171,98 @@ def purge_once(plan: bool) -> None:
     for table, n in report.deleted.items():
         print(f"  {table:26} {n}")
 
+def _fmt(ts) -> str:
+    return ts.strftime("%Y-%m-%d %H:%M:%S UTC") if ts else "-"
+
+
+def _print_candidates(cands) -> None:
+    if not cands:
+        print("  (personne)")
+    for c in cands:
+        print(f"  {c.entry.login_name[:40]:40} {c.member or '-':30} dossier {c.record_status} depuis {_fmt(c.since)}")
+
+
+def _confirm(expected: str, given: str | None) -> bool:
+    if given is not None:
+        return given == expected
+    if not sys.stdin.isatty():
+        return False
+    return input(f"Saisir {expected} pour confirmer : ").strip() == expected
+
+
+def blocking_mode(node_name: str, mode: str, confirmation: str | None) -> None:
+    from app.core.config import get_settings
+    from app.domain.clock import SystemClock
+    from app.services import blocklist as bl
+
+    settings = get_settings()
+    with get_sessionmaker()() as db:
+        try:
+            node = bl.node_by_name(db, node_name)
+            if mode == bl.ENFORCE:
+                if not settings.enforcer_enabled:
+                    raise bl.BlocklistError("ENFORCER_ENABLED=false : aucun noeud ne peut passer en enforce")
+                cands = bl.candidates(db, SystemClock(), node.id)
+                print(f"{node.name} passera en BLOCAGE RÉEL. Seraient bloqués maintenant ({len(cands)}) :")
+                _print_candidates(cands)
+                if len(cands) > settings.blocklist_max_new:
+                    print(f"Plus de {settings.blocklist_max_new} : la liste sera retenue jusqu'à "
+                          f"« blocklist release --node {node.name} ».")
+                if node.blocking_mode != bl.ENFORCE and not _confirm("ACTIVER", confirmation):
+                    sys.exit("Annulé : rien n'a changé.")
+            old, new = bl.set_mode(db, node, mode, enforcer_enabled=settings.enforcer_enabled)
+            db.commit()
+        except bl.BlocklistError as exc:
+            sys.exit(f"Refusé : {exc}.")
+    if old == new:
+        print(f"{node_name} : déjà en {new}, rien n'a changé.")
+    else:
+        print(f"{node_name} : {old} → {new}. L'agent l'applique à sa prochaine requête (≤ 1 min).")
+
+
+def blocklist_cmd(action: str, node_name: str, confirmation: str | None) -> None:
+    from app.core.config import get_settings
+    from app.domain.clock import SystemClock
+    from app.services import blocklist as bl
+
+    settings = get_settings()
+    with get_sessionmaker()() as db:
+        try:
+            node = bl.node_by_name(db, node_name)
+            if action == "release":
+                if node.blocklist_hold_since is None:
+                    raise bl.BlocklistError("aucune liste retenue pour ce noeud")
+                cands = bl.candidates(db, SystemClock(), node.id)
+                print(f"{node.name} : la liste complète sera appliquée ({len(cands)}) :")
+                _print_candidates(cands)
+                if not _confirm("LIBERER", confirmation):
+                    sys.exit("Annulé : rien n'a changé.")
+                bl.release(db, SystemClock(), node, enforcer_enabled=settings.enforcer_enabled)
+                db.commit()
+                print("Libérée. L'agent l'applique à sa prochaine requête (≤ 1 min).")
+                return
+            info = bl.summary(db, node, settings.enforcer_enabled)
+            cands = bl.candidates(db, SystemClock(), node.id)
+            rows = bl.history(db, node)
+        except bl.BlocklistError as exc:
+            sys.exit(f"Refusé : {exc}.")
+    print(f"Exit Node {info['name']} : blocking_mode={info['blocking_mode']}, mode effectif={info['effective_mode']} "
+          f"(ENFORCER_ENABLED={'true' if settings.enforcer_enabled else 'false'})")
+    print(f"Liste servie : {info['served_count']} login(s), version {(info['served_version'] or '-')[:12]}")
+    print(f"Appliquée par l'agent : {info['applied_count'] if info['applied_count'] is not None else '-'} login(s), "
+          f"mode {info['applied_mode'] or '-'}, version {(info['applied_version'] or '-')[:12]}, "
+          f"rapport {_fmt(info['reported_at'])}" + (f", ERREUR {info['error']}" if info['error'] else ""))
+    if info["hold_since"]:
+        print(f"RETENUE depuis {_fmt(info['hold_since'])} : plus de {settings.blocklist_max_new} nouveaux blocages "
+              f"→ vérifier puis « blocklist release --node {info['name']} »")
+    print(f"À bloquer maintenant ({len(cands)}) :")
+    _print_candidates(cands)
+    print("Historique (10 dernières versions) :")
+    for r in rows:
+        print(f"  {_fmt(r.created_at)} {r.status:8} {r.mode:8} {len(r.entries):3} login(s) +{r.added} -{r.removed} "
+              f"{r.version[:12]} par {r.created_by}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="app.cli")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -190,6 +285,14 @@ def main() -> None:
     p7.add_argument("--plan", action="store_true", help="calcule sans rien écrire")
     p8 = sub.add_parser("purge")
     p8.add_argument("--plan", action="store_true", help="compte sans rien supprimer")
+    p9 = sub.add_parser("blocking-mode", help="mode de blocage d'un Exit Node (simulate ou enforce)")
+    p9.add_argument("--node", required=True)
+    p9.add_argument("--mode", required=True, choices=["simulate", "enforce"])
+    p9.add_argument("--confirmation", help="ACTIVER, pour passer en enforce sans question")
+    p10 = sub.add_parser("blocklist", help="liste de blocage d'un Exit Node")
+    p10.add_argument("action", choices=["show", "release"])
+    p10.add_argument("--node", required=True)
+    p10.add_argument("--confirmation", help="LIBERER, pour libérer sans question")
     args = parser.parse_args()
     if args.cmd == "create-admin":
         create_admin(args.email, args.name)
@@ -205,6 +308,10 @@ def main() -> None:
         show_identities()
     elif args.cmd == "purge":
         purge_once(args.plan)
+    elif args.cmd == "blocking-mode":
+        blocking_mode(args.node, args.mode, args.confirmation)
+    elif args.cmd == "blocklist":
+        blocklist_cmd(args.action, args.node, args.confirmation)
     else:
         reconcile_once(args.plan)
 

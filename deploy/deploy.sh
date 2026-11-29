@@ -13,7 +13,7 @@
 #          6. ./deploy/verify-all.sh
 #
 # Ne fait JAMAIS : docker compose down, suppression de volume ou d'image, tailscale serve/funnel,
-# modification de .env, du port 8000, de REVOCATION_MODE ou d'ENFORCER_ENABLED.
+# modification de .env, du port 8000, de REVOCATION_MODE ou d'ENFORCER_ENABLED (seulement vérifiés).
 # shellcheck disable=SC2015  # « test && ok || bad » : ok() renvoie toujours 0.
 set -uo pipefail
 
@@ -87,8 +87,10 @@ else
   missing=(); for k in "${REQUIRED[@]}"; do [[ -n "$(env_value "$k")" ]] || missing+=("$k"); done
   (( ${#missing[@]} == 0 )) && ok "variables obligatoires présentes (${#REQUIRED[@]})" || bad "variables manquantes dans .env : ${missing[*]}"
   rm_="$(env_value REVOCATION_MODE)"; en_="$(env_value ENFORCER_ENABLED)"
-  [[ "${rm_:-dry_run}" == dry_run && "${en_:-false}" == false ]] && ok "REVOCATION_MODE=dry_run, ENFORCER_ENABLED=false" \
-    || bad "mode d'observation modifié (REVOCATION_MODE=${rm_:-?}, ENFORCER_ENABLED=${en_:-?})"
+  # V2 : ENFORCER_ENABLED (true|false) est l'interrupteur général du blocage ; la révocation reste dry_run.
+  [[ "${rm_:-dry_run}" == dry_run && "${en_:-false}" =~ ^(true|false)$ ]] \
+    && ok "REVOCATION_MODE=dry_run, ENFORCER_ENABLED=${en_:-false}" \
+    || bad "mode modifié (REVOCATION_MODE=${rm_:-?}, ENFORCER_ENABLED=${en_:-?}) : la révocation doit rester dry_run"
   [[ "$(env_value COOKIE_SECURE)" != false ]] && ok "cookie Secure" || bad "COOKIE_SECURE=false"
   bad_origins="$(tr ',' '\n' <<<"$(env_value ALLOWED_ORIGINS)" | sed 's/^ *//; s/ *$//' | grep -v '^$' | grep -v '^https://' || true)"
   [[ -z "$bad_origins" ]] && ok "ALLOWED_ORIGINS uniquement en https" || bad "origines non https : $(tr '\n' ' ' <<<"$bad_origins")"

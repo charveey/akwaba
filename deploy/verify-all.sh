@@ -14,6 +14,8 @@
 #      conteneur « web » sur un ancien dossier vide) et code de l'image backend ;
 #    - Alembic à jour, une seule tête, aucun écart modèle/base ; déclencheurs d'immuabilité présents ;
 #    - aucune décision appliquée ; agent et HMAC actifs (lots et identifiant utilisés récemment) ;
+#    - V2 : pour chaque Exit Node, heartbeat, mode de blocage (simulate / enforce effectif), liste retenue par
+#      le plafond, erreur signalée par l'agent, et en enforce : liste courante réellement appliquée ;
 #    - aucun secret de .env dans les réponses publiques ni dans les journaux des conteneurs ;
 #      .env non lisible par les autres utilisateurs et non suivi par git.
 # shellcheck disable=SC2015  # « test && ok || ko » : ok() renvoie toujours 0.
@@ -25,7 +27,8 @@ WEB_URL="${WEB_URL:-http://127.0.0.1:8080}"
 WEB_ROOT=/usr/share/nginx/akwaba          # ./frontend monté en lecture seule (docker-compose.yml)
 APP_ROOT=/srv                             # alembic.ini, alembic/ et app/ copiés dans l'image (backend/Dockerfile)
 TRIGGERS=(audit_logs_no_truncate audit_logs_no_update_delete enforcement_decisions_no_truncate
-          enforcement_decisions_no_update_delete expenses_guard payments_guard subscriptions_guard)
+          enforcement_decisions_no_update_delete expenses_guard payments_guard subscriptions_guard
+          blocklist_versions_no_truncate blocklist_versions_no_update_delete)
 
 PASS=0; FAILS=0
 ok()   { printf '  \033[32mOK\033[0m     %s\n' "$*"; PASS=$((PASS+1)); }
@@ -83,13 +86,53 @@ missing=()
 for t in "${TRIGGERS[@]}"; do
   [[ "$(sql "SELECT count(*) FROM pg_trigger WHERE tgname = '$t' AND tgenabled <> 'D'")" == 1 ]] || missing+=("$t")
 done
-(( ${#missing[@]} == 0 )) && ok "déclencheurs d'immuabilité actifs (${#TRIGGERS[@]}) : paiements, dépenses, abonnements, audit, décisions" \
+(( ${#missing[@]} == 0 )) && ok "déclencheurs d'immuabilité actifs (${#TRIGGERS[@]}) : paiements, dépenses, abonnements, audit, décisions, listes de blocage" \
   || ko "déclencheurs absents ou désactivés : ${missing[*]}"
 
-echo "== Aucun blocage réel"
+echo "== Décisions du réconciliateur (toujours simulées ; le blocage réel passe par les listes ci-dessous)"
 bad="$(sql "SELECT count(*) FROM enforcement_decisions WHERE mode <> 'dry_run' OR enforced")"
 [[ "$bad" == 0 ]] && ok "toutes les décisions sont simulées (dry_run, enforced=false)" || ko "décisions appliquées ou hors dry_run : ${bad:-illisible}"
 info "décisions simulées enregistrées : $(sql "SELECT count(*) FROM enforcement_decisions" || echo ?)"
+
+echo "== Exit Nodes et blocage (V2)"
+enforcer="$(docker compose exec -T backend sh -c 'echo "${ENFORCER_ENABLED:-false}"' 2>/dev/null | tr -d '\r')"
+info "interrupteur général ENFORCER_ENABLED=${enforcer:-?} (blocage réel seulement pour un noeud en enforce)"
+nodes="$(sql "SELECT n.name, n.blocking_mode,
+  COALESCE((SELECT EXTRACT(EPOCH FROM now() - max(h.received_at))::int FROM agent_heartbeats h WHERE h.exit_node_id = n.id), -1),
+  COALESCE(n.blocklist_applied_mode, ''), COALESCE(n.blocklist_applied_count, -1),
+  COALESCE(EXTRACT(EPOCH FROM now() - n.blocklist_reported_at)::int, -1), COALESCE(n.blocklist_error, ''),
+  n.blocklist_hold_since IS NOT NULL, COALESCE(n.blocklist_applied_version, ''),
+  COALESCE((SELECT v.version FROM blocklist_versions v WHERE v.exit_node_id = n.id AND v.status <> 'held' ORDER BY v.id DESC LIMIT 1), ''),
+  COALESCE((SELECT jsonb_array_length(v.entries) FROM blocklist_versions v WHERE v.exit_node_id = n.id AND v.status <> 'held' ORDER BY v.id DESC LIMIT 1), 0)
+  FROM exit_nodes n WHERE n.is_active ORDER BY n.name")"
+if [[ -z "$nodes" ]]; then
+  ko "aucun Exit Node actif lisible en base"
+else
+  while IFS='|' read -r name mode hb_age ap_mode ap_count rep_age err held ap_ver cur_ver cur_count; do
+    [[ -n "$name" ]] || continue
+    effective=simulate; [[ "$enforcer" == true && "$mode" == enforce ]] && effective=enforce
+    [[ "$hb_age" =~ ^[0-9]+$ ]] && (( hb_age <= 180 )) && ok "$name : heartbeat il y a ${hb_age}s" \
+      || ko "$name : aucun heartbeat récent (âge : $hb_age s) — vérifier akwaba-agent sur cet Exit Node"
+    info "$name : mode $mode (effectif : $effective), liste servie : $cur_count login(s)"
+    if [[ "$held" == t ]]; then
+      ko "$name : nouveaux blocages RETENUS par le plafond (BLOCKLIST_MAX_NEW)"
+      fix "docker compose exec backend python -m app.cli blocklist show --node $name   (puis release si la liste est correcte)"
+    fi
+    [[ -n "$err" ]] && ko "$name : l'agent signale une erreur de blocage : $err"
+    if [[ "$effective" == enforce ]]; then
+      if [[ "$rep_age" =~ ^[0-9]+$ ]] && (( rep_age <= 180 )) && [[ "$ap_mode" == enforce && "$ap_ver" == "$cur_ver" ]]; then
+        ok "$name : BLOCAGE RÉEL appliqué par l'agent ($ap_count login(s), rapport il y a ${rep_age}s)"
+      else
+        ko "$name : l'agent n'applique pas la liste courante en enforce (mode appliqué ${ap_mode:-aucun}, rapport : ${rep_age} s)"
+        fix "docker compose exec backend python -m app.cli blocklist show --node $name"
+      fi
+    elif [[ "$rep_age" == -1 ]]; then
+      info "$name : liste de blocage jamais demandée par l'agent (agent antérieur à V2c)"
+    else
+      info "$name : simulation — l'agent journalise ${ap_count} blocage(s) sans les appliquer (rapport il y a ${rep_age}s)"
+    fi
+  done <<<"$nodes"
+fi
 
 echo "== Agent et HMAC"
 age_batch="$(sql "SELECT COALESCE(EXTRACT(EPOCH FROM now() - max(received_at))::int, -1) FROM agent_batches")"
