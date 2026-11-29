@@ -1,9 +1,11 @@
 # Architecture
 
-> **Principe fondateur de la V1 : AKWABA observe et décide, mais ne bloque rien.**
-> Aucune action réseau n'est exécutée : ni nftables, ni commande de blocage, ni suspension Tailscale.
-> Le système calcule uniquement des décisions `WOULD_BLOCK` / `WOULD_UNBLOCK` (mode **dry-run**,
-> `REVOCATION_MODE=dry_run`, `ENFORCER_ENABLED=false`). Aucun bouton de l'interface ne permet d'en sortir.
+> **Principe : AKWABA observe et décide ; il ne bloque que sur un Exit Node passé en `enforce`.**
+> Le backend n'exécute aucune action réseau : il calcule des décisions `WOULD_BLOCK` / `WOULD_UNBLOCK` et sert à
+> chaque agent la liste des logins à bloquer. Seul l'agent d'un noeud en mode effectif `enforce`
+> (`ENFORCER_ENABLED=true` **et** `blocking_mode=enforce`) l'applique, sur ce noeud. Tous les autres noeuds
+> simulent. `REVOCATION_MODE=dry_run` : les partages Tailscale ne sont jamais révoqués automatiquement, et
+> aucun bouton de l'interface ne permet de passer en `enforce`. Par défaut : `ENFORCER_ENABLED=false`.
 
 ## Vue d'ensemble
 
@@ -65,7 +67,8 @@ automatiquement un membre.
 
 Historique protégé par des déclencheurs PostgreSQL (aucune modification ni suppression) : `audit_logs`,
 `enforcement_decisions`, `payments`, `expenses`, `subscriptions` (7 déclencheurs, contrôlés par
-`deploy/verify-all.sh` et par chaque test de restauration).
+`deploy/verify-all.sh` et par chaque test de restauration), et depuis V2 `blocklist_versions` (listes de
+blocage servies, retenues ou libérées ; 2 déclencheurs contrôlés par `verify-all.sh`).
 
 ## Agent (Exit Node)
 

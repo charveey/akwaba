@@ -43,6 +43,8 @@ if a[0] == "exec" and a[1] == "-T":
         if "pg_trigger" in q:
             name = q.split("tgname = '")[1].split("'")[0]
             print(0 if name in st["missing_triggers"] else 1)
+        elif "FROM exit_nodes n" in q:
+            sys.stdout.write("".join("|".join(str(v) for v in row) + "\n" for row in st["nodes"]))
         elif "WHERE mode <> 'dry_run'" in q:
             print(st["bad_decisions"])
         elif "FROM enforcement_decisions" in q:
@@ -63,6 +65,8 @@ HEALTHY = {
                 "heads": "0011 (head)\n",
                 "check": "INFO  [alembic.runtime.migration] Context impl\nNo new upgrade operations detected.\n"},
     "missing_triggers": [], "bad_decisions": 0, "batch_age": 42, "cred_age": 30,
+    # name|mode|hb_age|applied_mode|applied_count|report_age|error|held|applied_version|current_version|count
+    "nodes": [["stray", "simulate", 20, "", -1, -1, "", "f", "", "", 0]],
 }
 
 
@@ -145,7 +149,7 @@ def test_healthy_server_passes(env):
     rc, out = run(env)
     assert rc == 0, out
     assert failures(out) == []
-    assert "Vérifications globales : 12 OK, 0 échec(s)." in out
+    assert "Vérifications globales : 13 OK, 0 échec(s)." in out
     assert "frontend servi identique à ./frontend" in out
     assert "Alembic à jour : révision 0011" in out
 
@@ -263,6 +267,63 @@ def test_strictly_read_only(env):
         assert not any(forbidden in ln for ln in code_lines), forbidden
 
 
+# ------------------------------------------------------------------ V2b : Exit Nodes et blocage
+
+V = "a" * 64
+W = "b" * 64
+
+
+def test_each_exit_node_is_listed_with_its_heartbeat_and_mode(env):
+    env["state"]["nodes"] = [["stray", "simulate", 20, "simulate", 3, 30, "", "f", V, V, 3],
+                             ["tail0", "simulate", 25, "", -1, -1, "", "f", "", "", 0]]
+    rc, out = run(env)
+    assert rc == 0, out
+    assert "stray : heartbeat il y a 20s" in out and "tail0 : heartbeat il y a 25s" in out
+    assert "stray : simulation — l'agent journalise 3 blocage(s) sans les appliquer" in out
+    assert "tail0 : liste de blocage jamais demandée par l'agent" in out
+
+
+def test_a_silent_exit_node_fails_even_if_another_one_is_fine(env):
+    env["state"]["nodes"] = [["stray", "simulate", 20, "", -1, -1, "", "f", "", "", 0],
+                             ["tail0", "simulate", 900, "", -1, -1, "", "f", "", "", 0]]
+    rc, out = run(env)
+    assert rc == 1 and any("tail0 : aucun heartbeat récent" in f for f in failures(out)), out
+
+
+def test_enforce_needs_the_master_switch_to_be_effective(env):
+    env["state"]["nodes"] = [["tail0", "enforce", 20, "", -1, -1, "", "f", "", "", 0]]
+    rc, out = run(env, ENFORCER_ENABLED="false")
+    assert rc == 0 and "tail0 : mode enforce (effectif : simulate)" in out, out
+
+
+def test_enforce_applied_by_the_agent_passes(env):
+    env["state"]["nodes"] = [["tail0", "enforce", 20, "enforce", 2, 40, "", "f", V, V, 2]]
+    rc, out = run(env, ENFORCER_ENABLED="true")
+    assert rc == 0, out
+    assert "tail0 : BLOCAGE RÉEL appliqué par l'agent (2 login(s), rapport il y a 40s)" in out
+
+
+@pytest.mark.parametrize("node,expected", [
+    (["tail0", "enforce", 20, "enforce", 2, 40, "", "f", V, W, 3], "n'applique pas la liste courante"),
+    (["tail0", "enforce", 20, "simulate", 2, 40, "", "f", V, V, 2], "n'applique pas la liste courante"),
+    (["tail0", "enforce", 20, "enforce", 2, 900, "", "f", V, V, 2], "n'applique pas la liste courante"),
+    (["tail0", "enforce", 20, "", -1, -1, "", "f", "", V, 2], "n'applique pas la liste courante"),
+    (["tail0", "enforce", 20, "enforce", 2, 40, "nft_failed", "f", V, V, 2], "erreur de blocage : nft_failed"),
+    (["tail0", "enforce", 20, "enforce", 0, 40, "", "t", V, V, 0], "RETENUS par le plafond"),
+])
+def test_enforce_problems_fail_with_a_hint(env, node, expected):
+    env["state"]["nodes"] = [node]
+    rc, out = run(env, ENFORCER_ENABLED="true")
+    assert rc == 1 and any(expected in f for f in failures(out)), out
+    assert "python -m app.cli blocklist show --node tail0" in out or "nft_failed" in expected
+
+
+def test_no_exit_node_fails(env):
+    env["state"]["nodes"] = []
+    rc, out = run(env)
+    assert rc == 1 and any("aucun Exit Node actif" in f for f in failures(out)), out
+
+
 # ------------------------------------------------------------------ Phase 14a : sauvegardes
 
 def _backups(env, *, backup_h=2, backup_ok=True, offsite_h=2, offsite_ok=True, restore_h=30, restore_ok=True,
@@ -294,7 +355,7 @@ def test_fresh_backups_pass(env):
     for line in ("dernière sauvegarde chiffrée réussie il y a 2 h", "copie sur l'Exit Node réussie il y a 2 h",
                  "test de restauration réussi il y a 30 h", "minuteur akwaba-backup.timer actif"):
         assert line in out, line
-    assert "Vérifications globales : 16 OK, 0 échec(s)." in out
+    assert "Vérifications globales : 17 OK, 0 échec(s)." in out
 
 
 @pytest.mark.parametrize("kw,expected", [

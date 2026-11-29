@@ -64,8 +64,14 @@ if [[ "$age" =~ ^[0-9]+$ ]] && (( age <= 180 )); then ok "dernier heartbeat de l
 else ko "aucun heartbeat récent de l'agent (âge : $age s) — vérifier akwaba-agent sur l'Exit Node"; fi
 
 echo "== Mode observation"
-modes="$(docker compose exec -T backend sh -c 'echo "$REVOCATION_MODE/$ENFORCER_ENABLED"' 2>/dev/null)"
-[[ "$modes" == "dry_run/false" ]] && ok "REVOCATION_MODE=dry_run, ENFORCER_ENABLED=false" || ko "mode inattendu : $modes"
+modes="$(docker compose exec -T backend sh -c 'echo "${REVOCATION_MODE:-dry_run}/${ENFORCER_ENABLED:-false}"' 2>/dev/null)"
+# V2 : ENFORCER_ENABLED est l'interrupteur général du blocage par les agents (true ou false) ; la révocation des
+# partages Tailscale, elle, reste toujours dry_run.
+case "$modes" in
+  dry_run/false) ok "REVOCATION_MODE=dry_run, ENFORCER_ENABLED=false (aucun blocage réel possible)" ;;
+  dry_run/true)  ok "REVOCATION_MODE=dry_run, ENFORCER_ENABLED=true (blocage réel pour les noeuds en enforce)" ;;
+  *)             ko "mode inattendu : $modes" ;;
+esac
 
 echo "== Tailscale"
 if command -v tailscale >/dev/null; then

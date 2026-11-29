@@ -22,6 +22,42 @@ class ExitNode(Base):
     tailscale_stable_id: Mapped[str | None] = mapped_column(String(64))
     is_active: Mapped[bool] = mapped_column(server_default=text("true"))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    # V2b : 'simulate' (défaut) ou 'enforce'. Bloque réellement seulement si ENFORCER_ENABLED=true aussi.
+    blocking_mode: Mapped[str] = mapped_column(String(10), server_default=text("'simulate'"))
+    # Dernier état rapporté par l'agent (POST /api/agent/blocklist).
+    blocklist_applied_version: Mapped[str | None] = mapped_column(String(64))
+    blocklist_applied_mode: Mapped[str | None] = mapped_column(String(10))
+    blocklist_applied_count: Mapped[int | None]
+    blocklist_reported_at: Mapped[datetime | None]
+    blocklist_error: Mapped[str | None] = mapped_column(String(200))
+    # Nouveaux blocages retenus par le plafond (BLOCKLIST_MAX_NEW) depuis cette date, en attente de libération.
+    blocklist_hold_since: Mapped[datetime | None]
+
+    __table_args__ = (CheckConstraint("blocking_mode IN ('simulate', 'enforce')", name="blocking_mode_valid"),)
+
+
+class BlocklistVersion(Base):
+    """Liste de blocage servie, retenue ou libérée pour un Exit Node. Append-only (déclencheurs)."""
+
+    __tablename__ = "blocklist_versions"
+    __table_args__ = (
+        CheckConstraint("mode IN ('simulate', 'enforce')", name="mode_valid"),
+        CheckConstraint("status IN ('served', 'held', 'released')", name="status_valid"),
+        CheckConstraint("version ~ '^[0-9a-f]{64}$'", name="version_hex"),
+        CheckConstraint("added >= 0 AND removed >= 0", name="counts_non_negative"),
+        Index("ix_blocklist_versions_node_id", "exit_node_id", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    exit_node_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("exit_nodes.id", ondelete="RESTRICT"))
+    version: Mapped[str] = mapped_column(String(64))
+    mode: Mapped[str] = mapped_column(String(10))
+    status: Mapped[str] = mapped_column(String(10))
+    entries: Mapped[Any] = mapped_column(JSONB)
+    added: Mapped[int] = mapped_column(server_default=text("0"))
+    removed: Mapped[int] = mapped_column(server_default=text("0"))
+    created_by: Mapped[str] = mapped_column(String(40))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
 class AgentCredential(Base):

@@ -126,7 +126,7 @@ def test_route_inventory_is_complete(OPS):
     assert len(OPS) >= 60, OPS
     assert PUBLIC <= {(m, p) for m, p, _ in OPS}
     agent = [p for _, p, _ in OPS if p.startswith("/api/agent")]
-    assert sorted(agent) == ["/api/agent/batches", "/api/agent/heartbeat", "/api/agent/ping"]
+    assert sorted(agent) == ["/api/agent/batches", "/api/agent/blocklist", "/api/agent/heartbeat", "/api/agent/ping"]
 
 
 # --------------------------------------------------------------------------- §7.3 navigateur

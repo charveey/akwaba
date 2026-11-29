@@ -20,6 +20,20 @@ import tarfile
 import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+
+
+def _alembic_head() -> str:
+    """Révision de tête lue dans les migrations (celle qu'aucune autre ne cite comme down_revision)."""
+    revs, downs = set(), set()
+    for f in (ROOT / "backend" / "alembic" / "versions").glob("*.py"):
+        text_ = f.read_text(encoding="utf-8")
+        revs |= set(re.findall(r'^revision: str = "(\w+)"', text_, re.M))
+        downs |= set(re.findall(r'^down_revision: [^=]+= "(\w+)"', text_, re.M))
+    [head] = revs - downs
+    return head
+
+
+HEAD = _alembic_head()
 PG_BIN = pathlib.Path("/usr/lib/postgresql/16/bin")
 TEST_URL = os.environ.get("TEST_DATABASE_URL", "")
 needs_pg = pytest.mark.skipif(not TEST_URL or not PG_BIN.exists() or shutil.which("age") is None or os.geteuid() != 0,
@@ -204,8 +218,8 @@ def test_older_backup_is_restored_then_migrated(env):
     su_dump(scratch, old_dump)
     rc, out = restore(env, old_dump, "--confirmation", "RESTAURER")
     assert rc == 0, out
-    assert "migration après restauration" in out and "base migrée 0010 → 0011" in out
-    assert su_psql("SELECT version_num FROM alembic_version", env["prod"]) == "0011"
+    assert "migration après restauration" in out and f"base migrée 0010 → {HEAD}" in out
+    assert su_psql("SELECT version_num FROM alembic_version", env["prod"]) == HEAD
     assert members(env["prod"]) == "Révision 0010"
 
 

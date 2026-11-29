@@ -5,7 +5,7 @@ from app.models.billing import Payment, PaymentMethod, Subscription, Subscriptio
 from app.models.clients import ClientIdentity, Member
 from app.models.finance import Expense, ExpenseCategory
 from app.models.infra import (
-    AgentBatch, AgentCredential, AgentHeartbeat, EnforcementDecision, ExitNode,
+    AgentBatch, AgentCredential, AgentHeartbeat, BlocklistVersion, EnforcementDecision, ExitNode,
     ExitNodeIdentity, ExitNodeObservation, ExitNodePeer, ExitNodeSession,
     ProtectedIdentity, QuarantineRecord, TailnetDevice, TailnetMember, IdentityExemption
 )
@@ -13,7 +13,7 @@ from app.models.reminders import Reminder
 from app.models.system import JobRun, Setting
 
 __all__ = [
-    "AdminSession", "AdminUser", "AgentBatch", "AgentCredential", "AgentHeartbeat", "AuditLog",
+    "AdminSession", "AdminUser", "AgentBatch", "AgentCredential", "AgentHeartbeat", "AuditLog", "BlocklistVersion",
     "ClientIdentity", "EnforcementDecision", "ExitNode", "ExitNodeIdentity", "ExitNodeObservation",
     "ExitNodePeer", "ExitNodeSession", "Expense", "ExpenseCategory", "JobRun", "Member", "Payment",
     "PaymentMethod", "ProtectedIdentity", "QuarantineRecord", "Reminder", "Setting", "Subscription",

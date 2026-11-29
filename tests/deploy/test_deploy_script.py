@@ -202,8 +202,8 @@ def test_plan_mode_changes_nothing(env):
 @pytest.mark.parametrize("change,expected", [
     (lambda e: (e["repo"] / ".env").chmod(0o644), ".env lisible par le groupe ou les autres"),
     (lambda e: write_env(e["repo"], {k: v for k, v in ENV.items() if k != "SECRET_KEY"}), "variables manquantes"),
-    (lambda e: write_env(e["repo"], {**ENV, "REVOCATION_MODE": "enforce"}), "mode d'observation modifié"),
-    (lambda e: write_env(e["repo"], {**ENV, "ENFORCER_ENABLED": "true"}), "mode d'observation modifié"),
+    (lambda e: write_env(e["repo"], {**ENV, "REVOCATION_MODE": "enforce"}), "la révocation doit rester dry_run"),
+    (lambda e: write_env(e["repo"], {**ENV, "ENFORCER_ENABLED": "oui"}), "la révocation doit rester dry_run"),
     (lambda e: write_env(e["repo"], {**ENV, "ALLOWED_ORIGINS": "http://ubuntu:8443"}), "origines non https"),
     (lambda e: write_env(e["repo"], {**ENV, "COOKIE_SECURE": "false"}), "COOKIE_SECURE=false"),
     (lambda e: (e["repo"] / "deploy" / "deploy.sh").write_text(
@@ -219,6 +219,14 @@ def test_preflight_refusals_modify_nothing(env, change, expected):
     assert "rien n'a été modifié" in out
     assert mutating(env) == [], mutating(env)
     assert not list((env["repo"] / "backups").glob("*.dump"))
+
+
+def test_master_switch_on_is_accepted_and_shown(env):
+    """V2b : ENFORCER_ENABLED=true est l'interrupteur général du blocage, plus un refus de déployer."""
+    write_env(env["repo"], {**ENV, "ENFORCER_ENABLED": "true"})
+    rc, out = run(env, "--plan")
+    assert rc == 0, out
+    assert "REVOCATION_MODE=dry_run, ENFORCER_ENABLED=true" in out
 
 
 def test_low_disk_space_is_refused(env):

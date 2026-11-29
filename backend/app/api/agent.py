@@ -10,8 +10,12 @@ from app.api.agent_deps import require_agent
 from app.api.deps import get_clock
 from app.db.session import get_db
 from app.domain.clock import Clock
+from app.models.infra import ExitNode
+from app.core.config import get_settings
 from app.schemas.agent import BatchIn
+from app.schemas.agent_blocklist import BlocklistRequest
 from app.schemas.agent_heartbeat import HeartbeatIn
+from app.services import blocklist as blocklist_svc
 from app.services.agent_auth import AgentContext
 from app.services.heartbeat import record_heartbeat
 from app.services.ingest import BatchConflict, IngestRejected, ingest_batch
@@ -66,3 +70,27 @@ async def post_heartbeat(
     hb = _validate(HeartbeatIn, ctx.body)
     await run_in_threadpool(record_heartbeat, db, ctx, hb)
     return {"status": "ok", "server_time": int(ctx.now)}
+
+
+def _blocklist(db: Session, clock: Clock, ctx: AgentContext, req: BlocklistRequest) -> dict:
+    settings = get_settings()
+    node = db.get(ExitNode, ctx.exit_node_id, with_for_update=True)   # un seul calcul à la fois par noeud
+    actor = f"agent:{ctx.exit_node_name}"
+    now = clock.now()
+    blocklist_svc.record_report(db, node, blocklist_svc.AgentReport(
+        req.applied_version, req.applied_mode, req.applied_count, req.error), now, actor)
+    served = blocklist_svc.serve(db, clock, node, enforcer_enabled=settings.enforcer_enabled,
+                                 max_new=settings.blocklist_max_new, actor=actor)
+    db.commit()
+    return served.as_response(now)
+
+
+@router.post("/blocklist")
+async def post_blocklist(
+    ctx: AgentContext = Depends(require_agent),
+    db: Session = Depends(get_db),
+    clock: Clock = Depends(get_clock),
+) -> dict:
+    """V2b : l'agent rapporte ce qu'il a appliqué et reçoit la liste à appliquer (mode simulate ou enforce)."""
+    req = _validate(BlocklistRequest, ctx.body)
+    return await run_in_threadpool(_blocklist, db, clock, ctx, req)

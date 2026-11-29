@@ -158,11 +158,16 @@ def test_the_loop_is_built_when_enabled_in_dry_run():
     assert isinstance(loop, ReconcilerLoop) and loop._interval == 30 and loop._thread is None
 
 
-@pytest.mark.parametrize("over", [{"revocation_mode": "enforce"}, {"enforcer_enabled": True}])
-def test_the_loop_refuses_to_start_outside_dry_run(over):
+def test_the_loop_refuses_to_start_unless_revocation_is_dry_run():
     with pytest.raises(RuntimeError):
-        build_reconciler(settings(reconciler_enabled=True, **over))
-    assert build_reconciler(settings(**over)) is None                  # éteinte : aucune exigence
+        build_reconciler(settings(reconciler_enabled=True, revocation_mode="enforce"))
+    assert build_reconciler(settings(revocation_mode="enforce")) is None   # éteinte : aucune exigence
+
+
+def test_the_loop_runs_with_the_v2_master_switch_on():
+    """V2b : la réconciliation n'agit jamais sur le réseau ; elle tourne aussi quand ENFORCER_ENABLED=true."""
+    loop = build_reconciler(settings(reconciler_enabled=True, enforcer_enabled=True))
+    assert isinstance(loop, ReconcilerLoop)
 
 
 def test_the_application_starts_and_stops_the_loop(monkeypatch):
