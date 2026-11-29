@@ -5,7 +5,12 @@ set -eu
 
 [ "$(id -u)" -eq 0 ] || { echo "à lancer en root (sudo)"; exit 1; }
 SRC="${1:-}"
-{ [ -d "$SRC" ] && [ -f "$SRC/__main__.py" ]; } || { echo "usage : install.sh CHEMIN/vers/akwaba_agent"; exit 1; }
+if ! { [ -d "$SRC" ] && [ -f "$SRC/__main__.py" ]; }; then
+  echo "usage : sudo sh deploy/agent/install.sh agent/akwaba_agent   (depuis la racine du dépôt)"
+  echo "attendu : le dossier du paquet akwaba_agent, celui qui contient __main__.py"
+  if [ -n "$SRC" ] && [ -d "$SRC" ]; then echo "reçu : $SRC, qui contient :"; ls "$SRC"; fi
+  exit 1
+fi
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CT="$(command -v conntrack)" || { echo "conntrack introuvable"; exit 1; }
 [ -x /usr/bin/python3 ] || { echo "/usr/bin/python3 introuvable"; exit 1; }
@@ -22,13 +27,16 @@ find /opt/akwaba-agent -name __pycache__ -type d -prune -exec rm -rf {} +
 chown -R root:root /opt/akwaba-agent
 chmod -R u=rwX,go=rX /opt/akwaba-agent
 
+# La règle (seules commandes autorisées) est identique partout. Les deux lignes Defaults ne font que
+# réduire le bruit des journaux : sudo-rs (défaut d'Ubuntu 25.10+) les refuse, elles sont alors omises.
+RULE="akwaba-agent ALL=(root) NOPASSWD: $CT -L -f ipv4, $CT -L -f ipv6"
 TMP="$(mktemp)"
-cat > "$TMP" <<EOF
-Defaults:akwaba-agent !requiretty
-Defaults:akwaba-agent !log_allowed
-akwaba-agent ALL=(root) NOPASSWD: $CT -L -f ipv4, $CT -L -f ipv6
-EOF
-visudo -cf "$TMP" >/dev/null || { echo "règle sudoers invalide, abandon"; rm -f "$TMP"; exit 1; }
+printf 'Defaults:akwaba-agent !requiretty\nDefaults:akwaba-agent !log_allowed\n%s\n' "$RULE" > "$TMP"
+if ! visudo -cf "$TMP" >/dev/null 2>&1; then
+  printf '%s\n' "$RULE" > "$TMP"
+  visudo -cf "$TMP" >/dev/null || { echo "règle sudoers invalide, abandon"; rm -f "$TMP"; exit 1; }
+  echo "sudo-rs détecté : règle installée sans les options de journalisation (Defaults)"
+fi
 install -m 0440 -o root -g root "$TMP" /etc/sudoers.d/akwaba-agent
 rm -f "$TMP"
 
