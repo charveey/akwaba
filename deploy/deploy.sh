@@ -97,6 +97,18 @@ else
 fi
 git rev-parse --git-dir >/dev/null 2>&1 || bad "pas un dépôt git"
 COMMIT="$(git rev-parse --short HEAD 2>/dev/null)"
+# Les conteneurs lisent le code avec un utilisateur sans privilège (backend : image ; web : montage) : un
+# fichier suivi illisible par « les autres » (git pull sous umask 077, par exemple) casse la construction.
+unreadable="$(git ls-files -z 2>/dev/null | xargs -0 -r stat -c '%A %n' 2>/dev/null \
+  | awk 'substr($1, 8, 1) != "r" { sub(/^[^ ]+ /, ""); print }' | head -5)"
+unreadable+="$(git ls-files -z 2>/dev/null | xargs -0 -r dirname -z | sort -zu | xargs -0 -r stat -c '%A %n' 2>/dev/null \
+  | awk 'substr($1, 8, 1) != "r" || substr($1, 10, 1) != "x" { sub(/^[^ ]+ /, ""); print }' | head -5)"
+if [[ -z "$unreadable" ]]; then
+  ok "fichiers du dépôt lisibles par les conteneurs"
+else
+  bad "fichiers du dépôt illisibles par les conteneurs (umask 077 lors du git pull ?) : $(tr '\n' ' ' <<<"$unreadable")"
+  echo "         correction : umask 022; git ls-files -z | xargs -0 chmod go+r; git ls-files -z | xargs -0 dirname -z | sort -zu | xargs -0 chmod go+rx"
+fi
 [[ -z "$(git status --porcelain --untracked-files=no 2>/dev/null)" ]] && ok "dépôt propre : $(git rev-parse --abbrev-ref HEAD 2>/dev/null) @ $COMMIT" \
   || bad "modifications locales non commitées (git status) : déployer uniquement un commit"
 free_mb="$(df -Pm . | awk 'NR==2 {print $4}')"
