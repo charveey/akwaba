@@ -209,3 +209,32 @@ def test_stats_hold_only_counters_and_categories():
     s, _ = make(Transport())
     assert set(s.stats()) == {"sent_batches", "rejected_batches", "send_failures", "last_send_error",
                               "clock_skew_seconds", "backend_reachable"}
+
+
+# ------------------------------------------------------------------ V2c : liste de blocage
+
+def test_blocklist_posts_the_report_signed_and_returns_the_json():
+    t = Transport([Reply(200, body=b'{"mode": "simulate", "version": "x", "entries": []}')])
+    s, _ = make(t)
+    data, err = s.blocklist({"schema": 1, "applied_version": None})
+    assert err is None and data["mode"] == "simulate"
+    path, body, headers = t.calls[0]
+    assert path == "/api/agent/blocklist"
+    assert json.loads(body) == {"schema": 1, "applied_version": None}
+    assert verify(SECRET, "POST", path, body, headers[H_TIMESTAMP], headers[H_NONCE], headers[H_SIGNATURE])
+
+
+def test_blocklist_failures_return_a_category_and_respect_the_backoff():
+    t = Transport([Reply(0, category="network")])
+    s, clock = make(t)
+    assert s.blocklist({"schema": 1}) == (None, "network")
+    assert s.in_backoff
+    assert s.blocklist({"schema": 1}) == (None, "backoff") and len(t.calls) == 1
+
+
+def test_blocklist_definitive_refusal_and_bad_json():
+    s, _ = make(Transport([Reply(422), Reply(200, body=b"not json"), Reply(200, body=b"[1]")]))
+    data, err = s.blocklist({"schema": 1})
+    assert data is None and err and not s.in_backoff
+    assert s.blocklist({"schema": 1}) == (None, "bad_response")
+    assert s.blocklist({"schema": 1}) == (None, "bad_response")

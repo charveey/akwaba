@@ -63,9 +63,19 @@
 - **Traçabilité** : chaque liste servie, retenue ou libérée est conservée dans `blocklist_versions`
   (append-only) ; ce que l'agent dit avoir appliqué, et ses erreurs (catégories seulement), sont audités.
   `enforcement_decisions` reste le journal des décisions, toujours `dry_run`.
+- **Sur l'Exit Node (V2c)** : l'agent (utilisateur sans privilège) ne peut lancer en root que deux commandes
+  exactes de l'assistant `nft_helper.py` (`apply`, `clear`), en mode isolé (`python3 -I`). L'assistant
+  n'accepte que des adresses Tailscale (une seule invalide : rien n'est appliqué), exclut toujours les
+  adresses du noeud et celles de `/etc/akwaba-agent/never-block` (fichier root), au plus 1000 adresses, et ne
+  modifie que sa table `inet akwaba` (remplacée en une transaction). Elle bloque le trafic de ces appareils
+  qui sort du tailnet par l'Exit Node, IPv4 et IPv6 ; le reste du tailnet et les règles de Tailscale ne
+  sont pas touchés. Troisième clé locale : `enforce_allowed` (agent.ini). Ni login ni adresse dans les
+  journaux de l'agent ni dans son fichier d'état ; le backend ne reçoit que versions, comptes et catégories.
+- **Backend injoignable** : la dernière liste reçue reste appliquée (y compris après un redémarrage) ; un
+  `tailscale status` illisible ne débloque jamais personne.
 - **Coupure d'urgence** : `blocking-mode --node … --mode simulate` (sans confirmation, même interrupteur
   éteint) ou `ENFORCER_ENABLED=false` puis redémarrage du backend : l'agent vide sa table de blocage à sa
-  requête suivante.
+  requête suivante. Localement, sans le backend : voir [exploitation](exploitation.md#blocage-par-exit-node-v2).
 
 ## Conteneurs et secrets
 

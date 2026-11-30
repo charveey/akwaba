@@ -1,6 +1,6 @@
 #!/bin/sh
-# Installe l'agent Akwaba : utilisateur dédié, code en lecture seule, règle sudoers, unité systemd.
-# N'active ni ne démarre rien.   Usage : sudo sh install.sh CHEMIN/vers/akwaba_agent
+# Installe ou met à jour l'agent Akwaba : utilisateur dédié, code en lecture seule, règle sudoers, unité
+# systemd. Ne remplace jamais agent.ini ni never-block s'ils existent. N'active ni ne démarre rien.   Usage : sudo sh install.sh CHEMIN/vers/akwaba_agent
 set -eu
 
 [ "$(id -u)" -eq 0 ] || { echo "à lancer en root (sudo)"; exit 1; }
@@ -29,7 +29,11 @@ chmod -R u=rwX,go=rX /opt/akwaba-agent
 
 # La règle (seules commandes autorisées) est identique partout. Les deux lignes Defaults ne font que
 # réduire le bruit des journaux : sudo-rs (défaut d'Ubuntu 25.10+) les refuse, elles sont alors omises.
-RULE="akwaba-agent ALL=(root) NOPASSWD: $CT -L -f ipv4, $CT -L -f ipv6"
+# V2c : l'assistant de blocage, deux commandes exactes (apply, clear), en mode isolé (-I). Il ne touche que
+# la table nftables « inet akwaba ».
+HELPER="/usr/bin/python3 -I /opt/akwaba-agent/akwaba_agent/enforcer/nft_helper.py"
+RULE="akwaba-agent ALL=(root) NOPASSWD: $CT -L -f ipv4, $CT -L -f ipv6, $HELPER apply, $HELPER clear"
+command -v nft >/dev/null 2>&1 || echo "attention : nft introuvable — ce noeud ne pourra pas bloquer (apt install nftables)"
 TMP="$(mktemp)"
 printf 'Defaults:akwaba-agent !requiretty\nDefaults:akwaba-agent !log_allowed\n%s\n' "$RULE" > "$TMP"
 if ! visudo -cf "$TMP" >/dev/null 2>&1; then
@@ -42,6 +46,7 @@ rm -f "$TMP"
 
 install -d -m 0755 -o root -g root /etc/akwaba-agent
 [ -f /etc/akwaba-agent/agent.ini ] || install -m 0644 -o root -g root "$HERE/agent.ini" /etc/akwaba-agent/agent.ini
+[ -f /etc/akwaba-agent/never-block ] || install -m 0644 -o root -g root "$HERE/never-block" /etc/akwaba-agent/never-block
 
 install -m 0644 -o root -g root "$HERE/akwaba-agent.service" /etc/systemd/system/akwaba-agent.service
 systemctl daemon-reload

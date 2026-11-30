@@ -19,6 +19,7 @@ from akwaba_agent.aggregator.activity import ActivityTracker
 from akwaba_agent.collector.conntrack import read_conntrack
 from akwaba_agent.collector.timeouts import load_timeouts
 from akwaba_agent.config import Config, ConfigError, load_config
+from akwaba_agent.enforcer.blocker import Enforcer
 from akwaba_agent.heartbeat import (
     TransitionLogger, build_heartbeat, read_conntrack_acct, read_conntrack_load, write_atomic,
 )
@@ -136,10 +137,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     quiet = args.quiet or cfg.quiet
     prefix = ("sudo", "-n") if (args.sudo or cfg.use_sudo) else ()
 
+    sampler_status = StatusReader().read
     sampler = Sampler(
         read=lambda: read_conntrack(prefix=prefix),
         timeouts=lambda: load_timeouts(netfilter_dir),
-        status=StatusReader().read,
+        status=sampler_status,
         resolver=WhoisResolver(),
         tracker=ActivityTracker(cfg.min_replied_flows, cfg.required_windows),
         window_seconds=window,
@@ -151,6 +153,11 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     stats = LoopStats()
     logger = TransitionLogger()
+    status_reader = sampler_status
+    enforcer = None
+    if sender is not None and spool is not None:
+        state_path = cfg.blocklist_state_path or os.path.join(os.path.dirname(spool_path), "blocklist.json")
+        enforcer = Enforcer(sender, status_reader, state_path, enforce_allowed=cfg.enforce_allowed)
 
     def on_cycle(res, spool_) -> None:
         if sender is not None and spool_ is not None:
@@ -162,6 +169,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             write_atomic(heartbeat_path, hb)
         if sender is not None:
             sender.send_heartbeat(hb)
+        if enforcer is not None:
+            enforcer.step()               # V2c : liste de blocage (simulate ou enforce), après le heartbeat
         for line in logger.changes(hb):
             print(line)
         if not quiet:

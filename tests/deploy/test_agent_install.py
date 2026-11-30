@@ -50,8 +50,12 @@ def run(tmp_path: Path, visudo: str | None, *args: str):
     return p.returncode, p.stdout + p.stderr, capture.read_text() if capture.exists() else None
 
 
+HELPER = "/usr/bin/python3 -I /opt/akwaba-agent/akwaba_agent/enforcer/nft_helper.py"
+
+
 def rule(tmp_path):
-    return f"akwaba-agent ALL=(root) NOPASSWD: {tmp_path}/bin/conntrack -L -f ipv4, {tmp_path}/bin/conntrack -L -f ipv6"
+    return (f"akwaba-agent ALL=(root) NOPASSWD: {tmp_path}/bin/conntrack -L -f ipv4, {tmp_path}/bin/conntrack -L -f ipv6, "
+            f"{HELPER} apply, {HELPER} clear")
 
 
 @needs_root
@@ -93,3 +97,24 @@ def test_wrong_folder_explains_what_is_expected(tmp_path):
     assert "akwaba_agent" in out.split("qui contient :")[1]       # montre ce qu'il a trouvé
     log = tmp_path / "log"
     assert not log.exists()                                       # rien n'a été modifié
+
+
+@needs_root
+@pytest.mark.skipif(os.path.exists("/etc/akwaba-agent"), reason="un vrai agent est installé sur cette machine")
+def test_never_block_and_agent_ini_are_installed_when_missing(tmp_path):
+    rc, out, _ = run(tmp_path, CLASSIC or SUDO_RS, str(AGENT))
+    assert rc == 0, out
+    log = (tmp_path / "log").read_text()
+    assert "deploy/agent/never-block /etc/akwaba-agent/never-block" in log
+    assert "deploy/agent/agent.ini /etc/akwaba-agent/agent.ini" in log
+
+
+def test_existing_configuration_files_are_never_replaced():
+    script = SCRIPT.read_text()
+    assert '[ -f /etc/akwaba-agent/agent.ini ] || install' in script
+    assert '[ -f /etc/akwaba-agent/never-block ] || install' in script
+
+
+def test_shipped_never_block_lists_nothing_by_default():
+    text = (ROOT / "deploy/agent/never-block").read_text()
+    assert [line for line in text.splitlines() if line.split("#", 1)[0].strip()] == []

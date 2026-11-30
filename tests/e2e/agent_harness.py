@@ -104,6 +104,15 @@ for line in open({str(self.base / "conntrack.txt")!r}):
     if (family == "ipv6") == (":" in src):
         sys.stdout.write(line)
 """)
+        # V2c : faux `sudo` — enregistre ce que l'agent demande à l'assistant root, et répond comme lui.
+        _write_exe(self.bin / "sudo", f"""
+import json, sys
+args, data = sys.argv[1:], sys.stdin.read()
+with open({str(self.base / "sudo.log")!r}, "a") as fh:
+    fh.write(json.dumps({{"args": args, "stdin": data}}) + "\\n")
+n = len(json.loads(data)["addresses"]) if args[-1] == "apply" else 0
+print(json.dumps({{"ok": True, "count": n, "excluded": 0}}))
+""")
         _write_exe(self.bin / "tailscale", f"""
 import sys
 assert sys.argv[1:] == ["status", "--json"], sys.argv
@@ -120,7 +129,7 @@ sys.stdout.write(open({str(self.base / "status.json")!r}).read())
         for n, d in enumerate(devices):
             lines += active_flow_lines(d.ip, d.flows, 50000 + 100 * n)
         (self.base / "conntrack.txt").write_text("\n".join(lines) + "\n")
-        whois, peers = {}, {}
+        whois, peers, users = {}, {}, {}
         now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         for d in devices:
             if d.login is None:
@@ -132,10 +141,17 @@ sys.stdout.write(open({str(self.base / "status.json")!r}).read())
             peer = peers.setdefault(d.stable_id, {
                 "ID": d.stable_id, "TailscaleIPs": [], "Online": True, "Active": True, "LastHandshake": now,
                 "LastSeen": now, "LastWrite": now, "RxBytes": 1000, "TxBytes": 2000, "ShareeNode": d.sharee,
-                "ExitNode": False})
+                "ExitNode": False, "UserID": d.user_id})
             peer["TailscaleIPs"].append(d.ip)
+            if d.user_id is not None:
+                users[str(d.user_id)] = {"ID": d.user_id, "LoginName": d.login}
         (self.base / "whois.json").write_text(json.dumps(whois))
-        (self.base / "status.json").write_text(json.dumps({"Peer": {f"nodekey:{k}": v for k, v in peers.items()}}))
+        (self.base / "status.json").write_text(json.dumps({"Peer": {f"nodekey:{k}": v for k, v in peers.items()},
+                                                          "User": users}))
+
+    def sudo_calls(self) -> list:
+        path = self.base / "sudo.log"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
     def close(self) -> None:
         self._server.shutdown()

@@ -1,0 +1,5 @@
+# Adresses Tailscale que l'agent ne bloquera JAMAIS, même si le backend les lui demande (une par ligne).
+# Lu par l'assistant root (nft_helper.py) à chaque application ; les adresses de cet Exit Node sont toujours
+# exclues en plus. Exemples :
+# 100.126.200.88   # serveur Oracle (backend)
+# 100.95.202.15    # redstone (poste d'administration)
