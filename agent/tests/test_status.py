@@ -135,3 +135,18 @@ def test_module_has_no_logging():
     from akwaba_agent.peers import status
     src = inspect.getsource(status)
     assert "logging" not in src and "print(" not in src
+
+
+def test_user_ids_and_login_map_are_read_for_blocking():
+    raw = {"Peer": {"k1": {"ID": "n1", "TailscaleIPs": ["100.70.1.2"], "UserID": 11},
+                    "k2": {"ID": "n2", "TailscaleIPs": ["100.70.1.3"], "UserID": "12"}},
+           "User": {"11": {"LoginName": "alice@example.test"}, "x": {"LoginName": "bad"}, "13": {"LoginName": ""},
+                    "14": "not a dict"}}
+    res = parse_status(json.dumps(raw))
+    assert res.ok and res.users == {11: "alice@example.test"}
+    assert {p.stable_id: p.user_id for p in res.peers} == {"n1": 11, "n2": None}
+
+
+def test_status_without_user_map_still_parses():
+    res = parse_status(json.dumps({"Peer": {"k": {"ID": "n", "TailscaleIPs": ["100.70.1.2"]}}}))
+    assert res.ok and res.users == {} and res.peers[0].user_id is None

@@ -1,5 +1,5 @@
 [Unit]
-Description=Akwaba VPN - agent d'observation (lecture seule, aucun blocage)
+Description=Akwaba VPN - agent (observation ; blocage seulement si le backend et agent.ini le permettent)
 After=network-online.target tailscaled.service
 Wants=network-online.target
 

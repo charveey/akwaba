@@ -1,4 +1,6 @@
-"""Lecture de `tailscale status --json`. Aucune donnée personnelle conservée (ni login, ni hostname)."""
+"""Lecture de `tailscale status --json`. Aucune donnée personnelle conservée (ni hostname, ni login sur disque).
+
+`users` (UserID → login) ne sert qu'en mémoire, au blocage (V2c), pour trouver tous les appareils d'un login."""
 from __future__ import annotations
 
 import json
@@ -26,6 +28,7 @@ class Peer:
     expired: bool
     exit_node: bool
     tagged: bool
+    user_id: Optional[int] = None
 
 
 @dataclass
@@ -35,6 +38,7 @@ class StatusResult:
     by_ip: Dict[str, Peer] = field(default_factory=dict)
     duplicate_ips: int = 0
     error: Optional[str] = None
+    users: Dict[int, str] = field(default_factory=dict)
 
 
 def parse_time(value) -> Optional[datetime]:
@@ -97,6 +101,7 @@ def _parse_peer(raw) -> Optional[Peer]:
         expired=_bool(raw.get("Expired")),
         exit_node=_bool(raw.get("ExitNode")),
         tagged=isinstance(tags, list) and len(tags) > 0,
+        user_id=_int(raw.get("UserID")),
     )
 
 
@@ -113,6 +118,16 @@ def parse_status(text: str) -> StatusResult:
     if not isinstance(raw_peers, dict):
         return StatusResult(ok=False, error="Peer inattendu")
     result = StatusResult(ok=True)
+    raw_users = data.get("User")
+    if isinstance(raw_users, dict):
+        for key, profile in raw_users.items():
+            login = profile.get("LoginName") if isinstance(profile, dict) else None
+            try:
+                uid = int(key)
+            except (TypeError, ValueError):
+                continue
+            if isinstance(login, str) and login:
+                result.users[uid] = login
     for raw in raw_peers.values():
         peer = _parse_peer(raw)
         if peer is None:

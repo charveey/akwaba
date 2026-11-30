@@ -52,3 +52,18 @@ def test_missing_file(tmp_path):
 def test_invalid_configurations_are_refused(tmp_path, body):
     with pytest.raises(ConfigError):
         load_config(write(tmp_path, body))
+
+
+def test_blocking_keys(tmp_path):
+    cfg = load_config(write(tmp_path, "[agent]\nspool_path = /var/lib/x/agent.db\n"))
+    assert cfg.enforce_allowed is True and cfg.blocklist_state_path == "/var/lib/x/blocklist.json"
+    cfg = load_config(write(tmp_path, "[agent]\nenforce_allowed = no\nblocklist_state_path = /tmp/b.json\n"))
+    assert cfg.enforce_allowed is False and cfg.blocklist_state_path == "/tmp/b.json"
+    with pytest.raises(ConfigError):
+        load_config(write(tmp_path, "[agent]\nenforce_allowed = peut-etre\n"))
+
+
+def test_shipped_agent_ini_is_valid_and_leaves_blocking_allowed():
+    from pathlib import Path
+    cfg = load_config(str(Path(__file__).resolve().parents[2] / "deploy/agent/agent.ini"))
+    assert cfg.enforce_allowed is True

@@ -80,7 +80,9 @@ def world(stack):
 
     def member(name, login, starts_on):
         m = admin.post("/api/members", {"full_name": name, "email": f"contact.{login}"})
-        paid_at = datetime.combine(starts_on, datetime.min.time(), timezone.utc) + timedelta(hours=12)
+        # Midi UTC le jour du début, mais jamais dans le futur (le test peut tourner avant midi UTC).
+        paid_at = min(datetime.combine(starts_on, datetime.min.time(), timezone.utc) + timedelta(hours=12),
+                      datetime.now(timezone.utc) - timedelta(minutes=1))
         admin.post("/api/subscriptions", {"member_id": m["id"], "plan_id": plan["id"], "starts_on": starts_on.isoformat(),
                                           "payment": {"payment_method_id": method, "paid_at": paid_at.isoformat()}})
         admin.post(f"/api/members/{m['id']}/identities", {"login_name": login})

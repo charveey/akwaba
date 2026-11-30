@@ -33,12 +33,15 @@ class Config:
     agent_id: Optional[str] = None
     secret_path: Optional[str] = None      # chemin du fichier, jamais le secret lui-même
     request_timeout_seconds: int = 10
+    # V2c : troisième clé, locale. À no, l'agent ne bloque jamais, même si le backend demande enforce.
+    enforce_allowed: bool = True
+    blocklist_state_path: Optional[str] = None
 
 
 _KEYS = {
     "window_seconds", "interval_seconds", "use_sudo", "quiet", "exclude_sources", "spool_path",
     "heartbeat_path", "timeouts_dir", "min_replied_flows", "required_windows", "saturation_threshold",
-    "backend_url", "agent_id", "secret_path", "request_timeout_seconds",
+    "backend_url", "agent_id", "secret_path", "request_timeout_seconds", "enforce_allowed", "blocklist_state_path",
 }
 _BOOLS = {"yes": True, "true": True, "1": True, "on": True, "no": False, "false": False, "0": False, "off": False}
 _AGENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -119,6 +122,9 @@ def load_config(path: str, must_exist: bool = True) -> Config:
     heartbeat = raw.get("heartbeat_path", "").strip() or None
     if heartbeat is None and spool:
         heartbeat = os.path.join(os.path.dirname(spool), "heartbeat.json")
+    blocklist_state = raw.get("blocklist_state_path", "").strip() or None
+    if blocklist_state is None and spool:
+        blocklist_state = os.path.join(os.path.dirname(spool), "blocklist.json")
     return Config(
         window_seconds=window, interval_seconds=interval,
         use_sudo=_bool(raw, "use_sudo", False), quiet=_bool(raw, "quiet", False),
@@ -126,4 +132,5 @@ def load_config(path: str, must_exist: bool = True) -> Config:
         timeouts_dir=raw.get("timeouts_dir", "").strip() or DEFAULT_DIR,
         min_replied_flows=min_replied, required_windows=windows, saturation_threshold=threshold,
         backend_url=url, agent_id=agent_id, secret_path=secret_path, request_timeout_seconds=timeout,
+        enforce_allowed=_bool(raw, "enforce_allowed", True), blocklist_state_path=blocklist_state,
     )

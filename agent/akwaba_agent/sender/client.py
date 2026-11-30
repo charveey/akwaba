@@ -10,7 +10,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
-from typing import Callable, Dict, Optional
+from typing import Callable, Dict, Optional, Tuple
 
 from akwaba_agent.heartbeat import to_wire
 from akwaba_agent.protocol import build_headers
@@ -18,6 +18,7 @@ from akwaba_agent.protocol import build_headers
 BATCH_PATH = "/api/agent/batches"
 HEARTBEAT_PATH = "/api/agent/heartbeat"
 PING_PATH = "/api/agent/ping"
+BLOCKLIST_PATH = "/api/agent/blocklist"
 BACKOFF_BASE = 5.0
 BACKOFF_CAP = 300.0
 DROP_STATUSES = (409, 413, 422)     # refus définitifs : le lot est abandonné, jamais renvoyé
@@ -196,6 +197,25 @@ class Sender:
             self._reject(reply)            # le heartbeat est un état : on le renverra au prochain cycle
         else:
             self._fail(reply)
+
+    def blocklist(self, report: dict) -> Tuple[Optional[dict], Optional[str]]:
+        """V2c : rapporte l'état appliqué, reçoit la liste. (réponse JSON, None) ou (None, catégorie d'échec)."""
+        if self.in_backoff:
+            return None, "backoff"
+        body = json.dumps(report, separators=(",", ":"), sort_keys=True).encode("utf-8")
+        reply = self._post(BLOCKLIST_PATH, body)
+        if reply.status != 200:
+            if reply.status in DROP_STATUSES:
+                self._reject(reply)
+            else:
+                self._fail(reply)
+            return None, _category(reply)
+        self._succeed()
+        try:
+            data = json.loads(reply.body)
+        except (ValueError, TypeError):
+            return None, "bad_response"
+        return (data, None) if isinstance(data, dict) else (None, "bad_response")
 
     def ping(self) -> dict:
         reply = self._post(PING_PATH, b"{}")
