@@ -210,6 +210,9 @@ def test_plan_mode_changes_nothing(env):
         (e["repo"] / "deploy" / "deploy.sh").read_text() + "\n# modif\n"), "modifications locales non commitées"),
     (lambda e: set_state(e, variant="bookworm"), "variante Debian bookworm → trixie"),
     (lambda e: set_state(e, pg_running=False), "PostgreSQL ne tourne pas"),
+    # git pull sous umask 077 (incident V2b sur Oracle) : fichier ou dossier suivi illisible par les conteneurs.
+    (lambda e: (e["repo"] / "deploy" / "deploy.sh").chmod(0o700), "illisibles par les conteneurs"),
+    (lambda e: (e["repo"] / "deploy").chmod(0o700), "illisibles par les conteneurs"),
 ])
 def test_preflight_refusals_modify_nothing(env, change, expected):
     change(env)
@@ -297,3 +300,14 @@ def test_full_run_never_calls_destructive_docker_commands(env):
         a = c["args"]
         assert not ({"down", "rm", "rmi", "prune", "--volumes", "kill", "stop"} & set(a)), a
         assert a[:2] != ["volume", "rm"] and not (a[:1] == ["compose"] and a[1] in ("down", "rm")), a
+
+
+def test_readable_repository_is_reported_ok(env):
+    rc, out = run(env, "--plan")
+    assert rc == 0 and "fichiers du dépôt lisibles par les conteneurs" in out, out
+
+
+def test_unreadable_files_come_with_the_fix(env):
+    (env["repo"] / "deploy" / "deploy.sh").chmod(0o700)
+    rc, out = run(env, "--plan")
+    assert rc != 0 and "git ls-files -z | xargs -0 chmod go+r" in out and "deploy/deploy.sh" in out, out
